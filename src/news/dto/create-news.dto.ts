@@ -5,7 +5,10 @@ import {
   IsArray,
   IsEnum,
   IsDateString,
+  IsInt,
+  Min,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export enum ContentType {
   NEWS = 'NEWS',
@@ -102,4 +105,17 @@ export class CreateNewsDto {
   @IsDateString()
   @IsOptional()
   createdDate?: string;
+
+  @ApiProperty({
+    description:
+      'ID danh mục công thức (chỉ site lermao + type CONG_THUC_PHA_CHE). null = bỏ danh mục; không gửi = giữ nguyên khi cập nhật.',
+    required: false,
+    nullable: true,
+    example: 1,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  newsCategoryId?: number | null;
 }

@@ -316,12 +316,35 @@ model news {
   html_content_en String?   @db.LongText
   user         user?     @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   site_code    String    @default("dieptra") @db.VarChar(20)
+  // Danh mục công thức (chỉ lermao). NULL = chưa thuộc danh mục nào. Xem prisma/manual-sql/2026-12-07-news-category.sql
+  news_category_id BigInt?
+  news_category    news_category? @relation(fields: [news_category_id], references: [id], onDelete: SetNull)
 
   @@index([site_code])
   @@index([site_code, type])
   @@index([site_code, is_visible])
   @@index([user_id])
   @@index([is_visible])
+  @@index([news_category_id])
+}
+
+// Danh mục bài viết — hiện chỉ dùng cho "Công thức pha chế" (news_type = CONG_THUC_PHA_CHE) của site lermao.
+model news_category {
+  id               BigInt    @id @default(autoincrement())
+  name             String    @db.VarChar(255)
+  slug             String    @db.VarChar(255)
+  news_type        String    @db.VarChar(50)
+  description      String?   @db.Text
+  meta_title       String?   @db.VarChar(255)
+  meta_description String?   @db.Text
+  priority         Int       @default(0)
+  is_active        Boolean   @default(true)
+  site_code        String    @default("lermao") @db.VarChar(20)
+  created_date     DateTime? @default(now()) @db.DateTime(6)
+  updated_date     DateTime? @default(now()) @db.DateTime(6)
+  news             news[]
+
+  @@unique([site_code, news_type, slug])
 }
 
 model orders {

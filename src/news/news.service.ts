@@ -7,9 +7,20 @@ import {
 import { CreateNewsDto } from './dto/create-news.dto';
 import { UpdateNewsDto } from './dto/update-news.dto';
 import { ClientNewsSearchDto } from './dto/client-news-search.dto';
-import { PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
+import {
+  isNewsCategorySite,
+  isNewsCategoryType,
+} from '../news-category/news-category.constants';
 
-const convertToSlug = (str: string): string => {
+// Kèm danh mục cho API client (get-all, :id) để formatNewsForResponse trả newsCategory.
+const NEWS_CATEGORY_INCLUDE = Prisma.validator<Prisma.newsInclude>()({
+  news_category: { select: { name: true, slug: true, is_active: true } },
+});
+
+// Slug URL bài viết (findIdBySlug dùng hàm này). Export để news-category chặn slug danh mục trùng slug bài viết,
+// vì lermao dùng chung đường dẫn /cong-thuc-pha-che/[slug] cho cả danh mục và bài viết.
+export const convertToSlug = (str: string): string => {
   if (!str) return '';
 
   return str
@@ -152,14 +163,86 @@ export class NewsService {
       viewCount: news.view ? Number(news.view) : 0,
       type: news.type || 'NEWS',
       is_visible: news.is_visible !== undefined ? news.is_visible : true,
+      newsCategoryId:
+        news.news_category_id != null ? Number(news.news_category_id) : null,
+      // Chỉ có khi query include NEWS_CATEGORY_INCLUDE (API client) và danh mục đang hiện.
+      // lermao dùng slug để dựng URL /cong-thuc-pha-che/<danh-mục>/<bài>; null -> URL phẳng /cong-thuc-pha-che/<bài>.
+      newsCategory: news.news_category?.is_active
+        ? {
+            id: Number(news.news_category_id),
+            name: news.news_category.name,
+            slug: news.news_category.slug,
+          }
+        : null,
     };
   };
+
+  // Danh mục chỉ áp dụng cho site lermao + type có danh mục; ngoài ra luôn null.
+  // Danh mục phải tồn tại, cùng site và đúng loại bài viết (cho phép danh mục đang ẩn).
+  private async resolveNewsCategoryId(
+    id: number | null | undefined,
+    type: string | null | undefined,
+    siteCode: string,
+  ): Promise<bigint | null> {
+    if (
+      id === undefined ||
+      id === null ||
+      !isNewsCategorySite(siteCode) ||
+      !isNewsCategoryType(type)
+    ) {
+      return null;
+    }
+
+    const category = await this.prisma.news_category.findFirst({
+      where: { id: BigInt(id), site_code: siteCode, news_type: type },
+      select: { id: true },
+    });
+
+    if (!category) {
+      throw new BadRequestException(
+        'Danh mục không tồn tại, khác site hoặc không đúng loại bài viết',
+      );
+    }
+
+    return category.id;
+  }
+
+  // lermao dùng chung /cong-thuc-pha-che/[slug] cho danh mục và bài viết (trang tìm danh mục trước):
+  // tiêu đề sinh slug trùng slug danh mục thì bài viết sẽ bị che -> chặn ngay khi lưu.
+  private async assertTitleNotCategorySlug(
+    title: string | null | undefined,
+    type: string | null | undefined,
+    siteCode: string,
+  ) {
+    if (!isNewsCategorySite(siteCode) || !isNewsCategoryType(type)) return;
+
+    const slug = convertToSlug(title || '');
+    if (!slug) return;
+
+    const category = await this.prisma.news_category.findFirst({
+      where: { site_code: siteCode, news_type: type, slug },
+      select: { name: true },
+    });
+
+    if (category) {
+      throw new BadRequestException(
+        `Tiêu đề tạo ra đường dẫn "${slug}" trùng với danh mục "${category.name}". Vui lòng đổi tiêu đề.`,
+      );
+    }
+  }
 
   async findAllForClient(
     searchDto: ClientNewsSearchDto,
     siteCode: string = 'dieptra',
   ) {
-    const { pageSize = 10, pageNumber = 0, title, type, featured } = searchDto;
+    const {
+      pageSize = 10,
+      pageNumber = 0,
+      title,
+      type,
+      featured,
+      categoryId,
+    } = searchDto;
 
     const where: any = {
       is_visible: true,
@@ -169,6 +252,7 @@ export class NewsService {
     if (title) where.title = { contains: title };
     if (type) where.type = type;
     if (featured === true) where.is_featured = true;
+    if (categoryId) where.news_category_id = BigInt(categoryId);
 
     const totalElements = await this.prisma.news.count({ where });
 
@@ -177,6 +261,7 @@ export class NewsService {
       skip: pageNumber * pageSize,
       take: pageSize,
       orderBy: [{ created_date: 'desc' }],
+      include: NEWS_CATEGORY_INCLUDE,
     });
 
     const content = news.map(this.formatNewsForResponse);
@@ -281,6 +366,19 @@ export class NewsService {
         site_code: siteCode,
       };
 
+      const newsCategoryId = await this.resolveNewsCategoryId(
+        createNewsDto.newsCategoryId,
+        newsData.type,
+        siteCode,
+      );
+      if (newsCategoryId !== null) newsData.news_category_id = newsCategoryId;
+
+      await this.assertTitleNotCategorySlug(
+        newsData.title,
+        newsData.type,
+        siteCode,
+      );
+
       const news = await this.prisma.news.create({ data: newsData });
 
       return this.formatNewsForResponse(news);
@@ -327,6 +425,7 @@ export class NewsService {
   async findOne(id: number) {
     const news = await this.prisma.news.findUnique({
       where: { id: BigInt(id) },
+      include: NEWS_CATEGORY_INCLUDE,
     });
 
     if (!news) throw new NotFoundException(`News with ID ${id} not found`);
@@ -432,6 +531,28 @@ export class NewsService {
     if (updateNewsDto.html_content_en !== undefined)
       updateData.html_content_en = updateNewsDto.html_content_en;
     if (updateNewsDto.type !== undefined) updateData.type = updateNewsDto.type;
+
+    // Danh mục: site/type không hỗ trợ -> gỡ (nếu đang gắn); null -> gỡ; undefined -> giữ nguyên.
+    const nextType = updateNewsDto.type ?? existingNews.type;
+    if (!isNewsCategorySite(siteCode) || !isNewsCategoryType(nextType)) {
+      if (existingNews.news_category_id !== null)
+        updateData.news_category_id = null;
+    } else if (updateNewsDto.newsCategoryId !== undefined) {
+      updateData.news_category_id = await this.resolveNewsCategoryId(
+        updateNewsDto.newsCategoryId,
+        nextType,
+        siteCode,
+      );
+    }
+
+    if (updateNewsDto.title !== undefined || updateNewsDto.type !== undefined) {
+      await this.assertTitleNotCategorySlug(
+        updateNewsDto.title ?? existingNews.title,
+        nextType,
+        siteCode,
+      );
+    }
+
     if (updateNewsDto.embedUrl !== undefined)
       updateData.embed_url = updateNewsDto.embedUrl;
     if (updateNewsDto.imagesUrl !== undefined) {

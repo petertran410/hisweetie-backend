@@ -6,6 +6,7 @@ import { AdminModule } from './admin/admin.module';
 import { CategoryModule } from './category/category.module';
 import { ProductModule } from './product/product.module';
 import { NewsModule } from './news/news.module';
+import { NewsCategoryModule } from './news-category/news-category.module';
 import { JobpostModule } from './jobpost/jobpost.module';
 import { FileModule } from './file/file.module';
 import { PagesModule } from './pages/pages.module';
@@ -33,6 +34,7 @@ import { SiteConfigModule } from './site-config/site-config.module';
     CategoryModule,
     ProductModule,
     NewsModule,
+    NewsCategoryModule,
     JobpostModule,
     FileModule,
     PagesModule,

@@ -1,5 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNumber, IsOptional, IsString, IsEnum } from 'class-validator';
+import {
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsEnum,
+  IsInt,
+  Min,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export enum NewsType {
@@ -53,4 +60,14 @@ export class ClientNewsSearchDto {
   @IsOptional()
   @Type(() => Boolean)
   featured?: boolean;
+
+  @ApiProperty({
+    description: 'Lọc theo danh mục công thức (news_category.id)',
+    required: false,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  categoryId?: number;
 }
