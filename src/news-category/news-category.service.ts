@@ -115,7 +115,7 @@ export class NewsCategoryService {
     if (dup) throw new BadRequestException(`Slug "${slug}" đã tồn tại`);
   }
 
-  // lermao dùng chung /cong-thuc-pha-che/[slug] cho danh mục và bài viết: slug danh mục trùng slug
+  // lermao dùng chung /cam-nang-pha-che/[slug] cho danh mục và bài viết: slug danh mục trùng slug
   // một bài viết cùng loại thì bài viết đó sẽ bị che. Quét tiêu đề giống cách findIdBySlug tra bài viết.
   private async assertSlugNotUsedByArticle(
     siteCode: string,
@@ -229,7 +229,7 @@ export class NewsCategoryService {
     };
   }
 
-  // Trang tổng /cong-thuc-pha-che: mỗi danh mục đang hiện kèm `limit` bài mới nhất (danh mục rỗng bị bỏ),
+  // Trang tổng /cam-nang-pha-che: mỗi danh mục đang hiện kèm `limit` bài mới nhất (danh mục rỗng bị bỏ),
   // cộng nhóm "chưa có danh mục". Bài thuộc danh mục đang ẩn có URL phẳng nên cũng xếp vào nhóm đó.
   async getClientSections(siteCode: string, type: string, limit: number) {
     if (!isNewsCategorySite(siteCode) || !isNewsCategoryType(type)) {

@@ -19,7 +19,7 @@ const NEWS_CATEGORY_INCLUDE = Prisma.validator<Prisma.newsInclude>()({
 });
 
 // Slug URL bài viết (findIdBySlug dùng hàm này). Export để news-category chặn slug danh mục trùng slug bài viết,
-// vì lermao dùng chung đường dẫn /cong-thuc-pha-che/[slug] cho cả danh mục và bài viết.
+// vì lermao dùng chung đường dẫn /cam-nang-pha-che/[slug] cho cả danh mục và bài viết.
 export const convertToSlug = (str: string): string => {
   if (!str) return '';
 
@@ -166,7 +166,7 @@ export class NewsService {
       newsCategoryId:
         news.news_category_id != null ? Number(news.news_category_id) : null,
       // Chỉ có khi query include NEWS_CATEGORY_INCLUDE (API client) và danh mục đang hiện.
-      // lermao dùng slug để dựng URL /cong-thuc-pha-che/<danh-mục>/<bài>; null -> URL phẳng /cong-thuc-pha-che/<bài>.
+      // lermao dùng slug để dựng URL /cam-nang-pha-che/<danh-mục>/<bài>; null -> URL phẳng /cam-nang-pha-che/<bài>.
       newsCategory: news.news_category?.is_active
         ? {
             id: Number(news.news_category_id),
@@ -207,7 +207,7 @@ export class NewsService {
     return category.id;
   }
 
-  // lermao dùng chung /cong-thuc-pha-che/[slug] cho danh mục và bài viết (trang tìm danh mục trước):
+  // lermao dùng chung /cam-nang-pha-che/[slug] cho danh mục và bài viết (trang tìm danh mục trước):
   // tiêu đề sinh slug trùng slug danh mục thì bài viết sẽ bị che -> chặn ngay khi lưu.
   private async assertTitleNotCategorySlug(
     title: string | null | undefined,
