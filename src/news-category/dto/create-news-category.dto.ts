@@ -61,6 +61,22 @@ export class CreateNewsCategoryDto {
   meta_description?: string;
 
   @ApiProperty({
+    description: 'HTML hiển thị phía trên danh sách bài viết',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  top_text?: string;
+
+  @ApiProperty({
+    description: 'HTML hiển thị phía dưới danh sách bài viết',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  bottom_content?: string;
+
+  @ApiProperty({
     description: 'Thứ tự (nhỏ đứng trước)',
     required: false,
     example: 0,

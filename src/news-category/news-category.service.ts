@@ -13,6 +13,8 @@ import { convertToSlug as toArticleSlug } from '../news/news.service';
 import { CreateNewsCategoryDto } from './dto/create-news-category.dto';
 import { UpdateNewsCategoryDto } from './dto/update-news-category.dto';
 import {
+  NEWS_CATEGORY_ROOT_SLUG,
+  isNewsCategoryRoot,
   isNewsCategorySite,
   isNewsCategoryType,
 } from './news-category.constants';
@@ -31,6 +33,17 @@ const CLIENT_SELECT = {
   news_type: true,
   description: true,
   priority: true,
+};
+
+// Danh mục con: mọi danh mục trừ gốc.
+const NOT_ROOT = { slug: { not: NEWS_CATEGORY_ROOT_SLUG } };
+
+const CLIENT_DETAIL_SELECT = {
+  ...CLIENT_SELECT,
+  meta_title: true,
+  meta_description: true,
+  top_text: true,
+  bottom_content: true,
 };
 
 // Trường đủ cho thẻ bài viết ở trang tổng (không lấy html_content để payload nhẹ).
@@ -70,6 +83,9 @@ export class NewsCategoryService {
       description: c.description,
       meta_title: c.meta_title,
       meta_description: c.meta_description,
+      top_text: c.top_text,
+      bottom_content: c.bottom_content,
+      is_root: isNewsCategoryRoot(c),
       priority: c.priority,
       is_active: c.is_active,
       site_code: c.site_code,
@@ -103,6 +119,12 @@ export class NewsCategoryService {
     slug: string,
     excludeId?: bigint,
   ) {
+    if (slug === NEWS_CATEGORY_ROOT_SLUG) {
+      throw new BadRequestException(
+        `Slug "${slug}" dành riêng cho trang tổng. Vui lòng đặt slug khác.`,
+      );
+    }
+
     const dup = await this.prisma.news_category.findFirst({
       where: {
         site_code: siteCode,
@@ -171,6 +193,7 @@ export class NewsCategoryService {
       where: {
         site_code: siteCode,
         is_active: true,
+        ...NOT_ROOT,
         ...(type && { news_type: type }),
       },
       select: CLIENT_SELECT,
@@ -180,9 +203,27 @@ export class NewsCategoryService {
     return list.map((c) => ({ ...c, id: Number(c.id) }));
   }
 
+  // Trang tổng. root = null khi chưa tạo -> client dùng nội dung mặc định.
+  async getClientRoot(siteCode: string, type: string) {
+    if (!isNewsCategorySite(siteCode) || !isNewsCategoryType(type)) {
+      return { root: null };
+    }
+
+    const root = await this.prisma.news_category.findFirst({
+      where: {
+        site_code: siteCode,
+        news_type: type,
+        slug: NEWS_CATEGORY_ROOT_SLUG,
+      },
+      select: CLIENT_DETAIL_SELECT,
+    });
+
+    return { root: root ? { ...root, id: Number(root.id) } : null };
+  }
+
   async findBySlugForClient(slug: string, siteCode: string, type?: string) {
     const category =
-      isNewsCategorySite(siteCode) && slug
+      isNewsCategorySite(siteCode) && slug && slug !== NEWS_CATEGORY_ROOT_SLUG
         ? await this.prisma.news_category.findFirst({
             where: {
               site_code: siteCode,
@@ -190,11 +231,7 @@ export class NewsCategoryService {
               is_active: true,
               ...(type && { news_type: type }),
             },
-            select: {
-              ...CLIENT_SELECT,
-              meta_title: true,
-              meta_description: true,
-            },
+            select: CLIENT_DETAIL_SELECT,
           })
         : null;
 
@@ -239,7 +276,12 @@ export class NewsCategoryService {
     const take = Math.min(Math.max(limit || 3, 1), SECTION_LIMIT_MAX);
 
     const categories = await this.prisma.news_category.findMany({
-      where: { site_code: siteCode, news_type: type, is_active: true },
+      where: {
+        site_code: siteCode,
+        news_type: type,
+        is_active: true,
+        ...NOT_ROOT,
+      },
       select: { id: true, name: true, slug: true, description: true },
       orderBy: ORDER_BY,
     });
@@ -296,7 +338,10 @@ export class NewsCategoryService {
       orderBy: ORDER_BY,
     });
 
-    return list.map((c) => this.serialize(c));
+    // Gốc luôn đứng đầu, bất kể thứ tự.
+    return list
+      .map((c) => this.serialize(c))
+      .sort((a, b) => Number(b.is_root) - Number(a.is_root));
   }
 
   async findOne(id: number, siteCode: string) {
@@ -321,6 +366,8 @@ export class NewsCategoryService {
           description: dto.description || null,
           meta_title: dto.meta_title || null,
           meta_description: dto.meta_description || null,
+          top_text: dto.top_text || null,
+          bottom_content: dto.bottom_content || null,
           priority: dto.priority ?? 0,
           is_active: dto.is_active ?? true,
           site_code: siteCode,
@@ -350,8 +397,9 @@ export class NewsCategoryService {
 
       if (dto.name !== undefined) data.name = dto.name;
 
-      // Đổi tên KHÔNG đổi slug (giữ URL). Chỉ đổi khi client gửi slug.
-      if (dto.slug !== undefined) {
+      // Đổi tên KHÔNG đổi slug (giữ URL). Chỉ đổi khi client gửi slug. Gốc: slug luôn cố định.
+      const isRoot = isNewsCategoryRoot(current);
+      if (dto.slug !== undefined && !isRoot) {
         const slug = this.buildSlug(dto.slug || dto.name || current.name);
         if (slug !== current.slug) {
           await this.assertSlugAvailable(
@@ -375,8 +423,13 @@ export class NewsCategoryService {
         data.meta_title = dto.meta_title || null;
       if (dto.meta_description !== undefined)
         data.meta_description = dto.meta_description || null;
+      if (dto.top_text !== undefined) data.top_text = dto.top_text || null;
+      if (dto.bottom_content !== undefined)
+        data.bottom_content = dto.bottom_content || null;
       if (dto.priority !== undefined) data.priority = dto.priority;
-      if (dto.is_active !== undefined) data.is_active = dto.is_active;
+      // Trang tổng luôn tồn tại nên gốc không có trạng thái ẩn.
+      if (dto.is_active !== undefined && !isRoot)
+        data.is_active = dto.is_active;
 
       const category = await this.prisma.news_category.update({
         where: { id: current.id },
@@ -399,6 +452,9 @@ export class NewsCategoryService {
   async remove(id: number, siteCode: string) {
     this.assertSiteAllowed(siteCode);
     const current = await this.getOwned(id, siteCode);
+    if (isNewsCategoryRoot(current)) {
+      throw new BadRequestException('Không thể xoá danh mục gốc (trang tổng)');
+    }
 
     const detached = await this.prisma.news.count({
       where: { news_category_id: current.id },

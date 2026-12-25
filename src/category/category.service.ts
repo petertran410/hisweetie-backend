@@ -8,6 +8,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateCategoryDto, CategoryTreeDto } from './dto/create-category.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 import { RevalidateService } from '../common/revalidate.service';
+import {
+  SITE_ROOT_CATEGORY_SLUG,
+  isSiteRootCategory,
+} from './category.constants';
 
 // Tiền tố URL trang danh mục trên từng web client (redirect khi gộp danh mục dùng đúng site)
 const CATEGORY_URL_PREFIX: Record<string, string> = {
@@ -23,6 +27,30 @@ export class CategoryService {
     private prisma: PrismaService,
     private readonly revalidate: RevalidateService,
   ) {}
+
+  // DB không chặn trùng khi parent_id = NULL (unique bỏ qua NULL) nên phải tự chặn 2 danh mục gốc.
+  private async assertRootSlugAvailable(
+    category: { slug: string | null; parent_id: bigint | number | null },
+    siteCode: string,
+    excludeId?: bigint,
+  ) {
+    if (!isSiteRootCategory(category, siteCode)) return;
+
+    const existing = await this.prisma.category.findFirst({
+      where: {
+        site_code: siteCode,
+        slug: category.slug,
+        parent_id: null,
+        ...(excludeId !== undefined && { NOT: { id: excludeId } }),
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new BadRequestException(
+        'Danh mục gốc của site đã tồn tại. Vui lòng đặt tên khác hoặc chọn danh mục cha.',
+      );
+    }
+  }
 
   async create(
     createCategoryDto: CreateCategoryDto,
@@ -45,6 +73,12 @@ export class CategoryService {
         }
       }
 
+      const slug = this.convertToSlug(createCategoryDto.name);
+      await this.assertRootSlugAvailable(
+        { slug, parent_id: createCategoryDto.parent_id || null },
+        siteCode,
+      );
+
       const category = await this.prisma.category.create({
         data: {
           name: createCategoryDto.name,
@@ -56,7 +90,7 @@ export class CategoryService {
             : null,
           priority: createCategoryDto.priority || 0,
           is_featured: createCategoryDto.is_featured ?? false,
-          slug: this.convertToSlug(createCategoryDto.name),
+          slug,
           image_url: createCategoryDto.image_url,
           site_code: siteCode,
           top_text: createCategoryDto.top_text ?? null,
@@ -242,11 +276,21 @@ export class CategoryService {
         );
       }
 
+      const isRoot = isSiteRootCategory(existingCategory, siteCode);
+      if (isRoot && updateCategoryDto.parent_id) {
+        throw new BadRequestException(
+          'Danh mục gốc của site không thể nằm trong danh mục khác',
+        );
+      }
+
       const updateData: any = {};
 
       if (updateCategoryDto.name) {
         updateData.name = updateCategoryDto.name;
-        updateData.slug = this.convertToSlug(updateCategoryDto.name);
+        // Danh mục gốc được nhận diện bằng slug: đổi tên hiển thị nhưng giữ slug (URL trang tổng cố định).
+        if (!isRoot) {
+          updateData.slug = this.convertToSlug(updateCategoryDto.name);
+        }
       }
       if (updateCategoryDto.name_en !== undefined)
         updateData.name_en = updateCategoryDto.name_en;
@@ -296,6 +340,20 @@ export class CategoryService {
         updateData.parent_id = updateCategoryDto.parent_id
           ? BigInt(updateCategoryDto.parent_id)
           : null;
+      }
+
+      if (!isRoot) {
+        await this.assertRootSlugAvailable(
+          {
+            slug: updateData.slug ?? existingCategory.slug,
+            parent_id:
+              updateData.parent_id !== undefined
+                ? updateData.parent_id
+                : existingCategory.parent_id,
+          },
+          siteCode,
+          existingCategory.id,
+        );
       }
 
       const updatedCategory = await this.prisma.category.update({
@@ -457,6 +515,12 @@ export class CategoryService {
       );
     }
 
+    if (isSiteRootCategory(category, siteCode)) {
+      throw new BadRequestException(
+        'Không thể xóa danh mục gốc của site (sẽ xóa luôn toàn bộ danh mục con)',
+      );
+    }
+
     // parent_id là Cascade -> xóa danh mục sẽ xóa luôn con cháu.
     const allCategories = await this.prisma.category.findMany({
       where: { site_code: siteCode },
@@ -580,7 +644,7 @@ export class CategoryService {
 
   // Dựng URL danh mục theo chuỗi slug cha→con, đúng tiền tố của từng site:
   //   dieptra: "/san-pham/<slug-cha>/<slug-con>"
-  //   lermao:  "/nguyen-lieu-pha-che/<slug-cha>/<slug-con>"
+  //   lermao:  "/nguyen-lieu-pha-che/<slug-cha>/<slug-con>" (danh mục gốc = chính tiền tố)
   // Trả null nếu site lạ hoặc thiếu slug ở bất kỳ tầng nào (không dựng được URL hợp lệ).
   private buildCategoryUrl(
     categoryId: bigint,
@@ -597,6 +661,9 @@ export class CategoryService {
       if (!current.slug) return null;
       if (guard.has(current.id.toString())) break; // chống vòng lặp dữ liệu hỏng
       guard.add(current.id.toString());
+      if (isSiteRootCategory(current, siteCode)) {
+        return [prefix, ...slugs].join('/');
+      }
       slugs.unshift(current.slug);
       if (!current.parent_id) break;
       const parentId = current.parent_id;
@@ -632,6 +699,12 @@ export class CategoryService {
     if (!toCat) throw new NotFoundException('Danh mục đích không tồn tại');
     if (fromCat.site_code !== siteCode || toCat.site_code !== siteCode) {
       throw new BadRequestException('Danh mục không thuộc site này');
+    }
+
+    if (isSiteRootCategory(fromCat, siteCode)) {
+      throw new BadRequestException(
+        'Không thể gộp danh mục gốc của site vào danh mục khác',
+      );
     }
 
     // Chặn gộp vào chính con cháu của from (sẽ tạo vòng cây + loop redirect).
@@ -934,12 +1007,69 @@ export class CategoryService {
       hasProducts: cat.product.length > 0,
     }));
 
+    const rootSlug = SITE_ROOT_CATEGORY_SLUG[siteCode];
+    if (rootSlug) {
+      // Tìm gốc kể cả khi đang ẩn: con của gốc vẫn phải được đưa lên cấp cao nhất.
+      const rootRow = await this.prisma.category.findFirst({
+        where: { site_code: siteCode, slug: rootSlug, parent_id: null },
+        select: { id: true },
+      });
+      const flattened = this.flattenSiteRoot(
+        data,
+        rootRow ? Number(rootRow.id) : null,
+      );
+      return {
+        success: true,
+        ...flattened,
+        total: flattened.data.length,
+        message: 'Active categories fetched successfully',
+      };
+    }
+
     return {
       success: true,
       data,
       total: data.length,
       message: 'Active categories fetched successfully',
     };
+  }
+
+  // Tách danh mục gốc ra `root`, đưa cả cây con lên 1 cấp để client dựng menu/URL như khi chưa có gốc.
+  // root = null khi chưa tạo hoặc đang ẩn (client dùng nội dung mặc định).
+  private flattenSiteRoot<
+    T extends {
+      id: number;
+      name: string | null;
+      parent_id: number | null;
+      parent_name?: string | null;
+      level: number;
+      path: string | null;
+      displayName: string | null;
+    },
+  >(categories: T[], rootId: number | null): { data: T[]; root: T | null } {
+    if (rootId === null) return { data: categories, root: null };
+
+    const rootPath = `${rootId}/`;
+    const data = categories
+      .filter((c) => c.id !== rootId)
+      .map((c) => {
+        const isDirectChild = c.parent_id === rootId;
+        const inRoot = isDirectChild || !!c.path?.startsWith(rootPath);
+        if (!inRoot) return c;
+
+        const level = Math.max(c.level - 1, 0);
+        return {
+          ...c,
+          ...(isDirectChild && { parent_id: null, parent_name: null }),
+          level,
+          path: c.path?.startsWith(rootPath)
+            ? c.path.slice(rootPath.length)
+            : c.path,
+          displayName: level > 0 ? `${'— '.repeat(level)}${c.name}` : c.name,
+        };
+      });
+
+    return { data, root: categories.find((c) => c.id === rootId) ?? null };
   }
 
   async findBySlug(slug: string, siteCode: string = 'dieptra') {

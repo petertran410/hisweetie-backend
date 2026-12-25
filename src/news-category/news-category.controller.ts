@@ -36,6 +36,15 @@ export class NewsCategoryController {
     return this.newsCategoryService.getClientList(siteCode, type);
   }
 
+  @Get('client/root')
+  @ApiOperation({ summary: 'Danh mục gốc (nội dung trang tổng) cho client' })
+  getClientRoot(
+    @Query('type') type: string,
+    @CurrentSiteCode() siteCode: string,
+  ) {
+    return this.newsCategoryService.getClientRoot(siteCode, type);
+  }
+
   @Get('client/find-by-slug/:slug')
   @ApiOperation({ summary: 'Chi tiết danh mục theo slug cho client' })
   findBySlugForClient(
