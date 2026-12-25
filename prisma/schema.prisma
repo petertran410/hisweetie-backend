@@ -337,6 +337,8 @@ model news_category {
   description      String?   @db.Text
   meta_title       String?   @db.VarChar(255)
   meta_description String?   @db.Text
+  top_text         String?   @db.LongText
+  bottom_content   String?   @db.LongText
   priority         Int       @default(0)
   is_active        Boolean   @default(true)
   site_code        String    @default("lermao") @db.VarChar(20)

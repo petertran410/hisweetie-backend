@@ -15,6 +15,7 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { async, firstValueFrom } from 'rxjs';
 import { ProductListItemDto } from './dto/product-list-response.dto';
 import { RevalidateService } from '../common/revalidate.service';
+import { isSiteRootCategory } from '../category/category.constants';
 
 interface CategoryHierarchyItem {
   id: number;
@@ -2997,10 +2998,12 @@ export class ProductService {
           name_en: true,
           slug: true,
           parent_id: true,
+          site_code: true,
         },
       });
 
-      if (!cat) break;
+      // Danh mục gốc của site đã nằm trong tiền tố URL -> không đưa vào breadcrumb.
+      if (!cat || isSiteRootCategory(cat, cat.site_code)) break;
       hierarchy.unshift({
         id: Number(cat.id),
         name: cat.name,
