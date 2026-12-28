@@ -13,7 +13,9 @@ import { convertToSlug as toArticleSlug } from '../news/news.service';
 import { CreateNewsCategoryDto } from './dto/create-news-category.dto';
 import { UpdateNewsCategoryDto } from './dto/update-news-category.dto';
 import {
-  NEWS_CATEGORY_ROOT_SLUG,
+  NEWS_CATEGORY_ROOT_SLUGS,
+  ROOT_SLUGS,
+  ROOT_TYPES,
   isNewsCategoryRoot,
   isNewsCategorySite,
   isNewsCategoryType,
@@ -36,7 +38,7 @@ const CLIENT_SELECT = {
 };
 
 // Danh mục con: mọi danh mục trừ gốc.
-const NOT_ROOT = { slug: { not: NEWS_CATEGORY_ROOT_SLUG } };
+const NOT_ROOT = { slug: { notIn: ROOT_SLUGS } };
 
 const CLIENT_DETAIL_SELECT = {
   ...CLIENT_SELECT,
@@ -119,7 +121,7 @@ export class NewsCategoryService {
     slug: string,
     excludeId?: bigint,
   ) {
-    if (slug === NEWS_CATEGORY_ROOT_SLUG) {
+    if (ROOT_SLUGS.includes(slug)) {
       throw new BadRequestException(
         `Slug "${slug}" dành riêng cho trang tổng. Vui lòng đặt slug khác.`,
       );
@@ -205,15 +207,14 @@ export class NewsCategoryService {
 
   // Trang tổng. root = null khi chưa tạo -> client dùng nội dung mặc định.
   async getClientRoot(siteCode: string, type: string) {
-    if (!isNewsCategorySite(siteCode) || !isNewsCategoryType(type)) {
-      return { root: null };
-    }
+    const slug = NEWS_CATEGORY_ROOT_SLUGS[type];
+    if (!isNewsCategorySite(siteCode) || !slug) return { root: null };
 
     const root = await this.prisma.news_category.findFirst({
       where: {
         site_code: siteCode,
         news_type: type,
-        slug: NEWS_CATEGORY_ROOT_SLUG,
+        slug,
       },
       select: CLIENT_DETAIL_SELECT,
     });
@@ -221,9 +222,23 @@ export class NewsCategoryService {
     return { root: root ? { ...root, id: Number(root.id) } : null };
   }
 
+  // Tên các trang tổng cho menu / footer, gọn 1 request: { CONG_THUC_PHA_CHE: '...', WORKSHOP: '...', NEWS: '...' }.
+  async getClientRootNames(siteCode: string): Promise<Record<string, string>> {
+    if (!isNewsCategorySite(siteCode)) return {};
+
+    const list = await this.prisma.news_category.findMany({
+      where: { site_code: siteCode, slug: { in: ROOT_SLUGS } },
+      select: { name: true, slug: true, news_type: true },
+    });
+
+    return Object.fromEntries(
+      list.filter(isNewsCategoryRoot).map((c) => [c.news_type, c.name]),
+    );
+  }
+
   async findBySlugForClient(slug: string, siteCode: string, type?: string) {
     const category =
-      isNewsCategorySite(siteCode) && slug && slug !== NEWS_CATEGORY_ROOT_SLUG
+      isNewsCategorySite(siteCode) && slug && !ROOT_SLUGS.includes(slug)
         ? await this.prisma.news_category.findFirst({
             where: {
               site_code: siteCode,
@@ -338,10 +353,14 @@ export class NewsCategoryService {
       orderBy: ORDER_BY,
     });
 
-    // Gốc luôn đứng đầu, bất kể thứ tự.
+    // Nhóm theo loại (thứ tự menu), trong nhóm gốc luôn đứng đầu; sort ổn định nên danh mục con giữ ORDER_BY.
     return list
       .map((c) => this.serialize(c))
-      .sort((a, b) => Number(b.is_root) - Number(a.is_root));
+      .sort(
+        (a, b) =>
+          ROOT_TYPES.indexOf(a.news_type) - ROOT_TYPES.indexOf(b.news_type) ||
+          Number(b.is_root) - Number(a.is_root),
+      );
   }
 
   async findOne(id: number, siteCode: string) {
