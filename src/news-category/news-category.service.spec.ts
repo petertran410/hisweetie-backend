@@ -6,7 +6,12 @@ describe('NewsCategoryService root category', () => {
   const rows = [
     { id: BigInt(3), slug: 'tra-sua', name: 'Trà Sữa', priority: 0 },
     { id: BigInt(9), slug: 'cam-nang-pha-che', name: 'Cẩm Nang', priority: 5 },
-  ].map((r) => ({ ...r, news_type: TYPE, site_code: 'lermao', is_active: true }));
+  ].map((r) => ({
+    ...r,
+    news_type: TYPE,
+    site_code: 'lermao',
+    is_active: true,
+  }));
 
   const setup = () => {
     const update = jest.fn((args: { where: { id: bigint }; data: object }) =>
@@ -74,6 +79,59 @@ describe('NewsCategoryService root category', () => {
     await expect(
       service.findBySlugForClient('cam-nang-pha-che', 'lermao', TYPE),
     ).rejects.toThrow('Không tìm thấy');
+    expect(prisma.news_category.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('groups roots by menu order and treats workshop/news as roots', async () => {
+    const { service, prisma } = setup();
+    const base = { site_code: 'lermao', is_active: false, priority: 0 };
+    prisma.news_category.findMany.mockResolvedValue([
+      {
+        ...base,
+        id: BigInt(11),
+        slug: 'tin-tuc',
+        news_type: 'NEWS',
+        name: 'T',
+      },
+      {
+        ...base,
+        id: BigInt(10),
+        slug: 'workshop-pha-che',
+        news_type: 'WORKSHOP',
+        name: 'W',
+      },
+      ...rows,
+    ]);
+    const list = await service.findAll('lermao');
+    expect(list.map((c) => [c.id, c.is_root])).toEqual([
+      [9, true],
+      [3, false],
+      [10, true],
+      [11, true],
+    ]);
+    expect(await service.getClientRootNames('lermao')).toEqual({
+      CONG_THUC_PHA_CHE: 'Cẩm Nang',
+      WORKSHOP: 'W',
+      NEWS: 'T',
+    });
+    expect(await service.getClientRootNames('dieptra')).toEqual({});
+  });
+
+  it.each([
+    ['WORKSHOP', 'workshop-pha-che'],
+    ['NEWS', 'tin-tuc'],
+  ])('reads the %s landing page by its own slug', async (type, slug) => {
+    const { service, prisma } = setup();
+    await service.getClientRoot('lermao', type);
+    expect(prisma.news_category.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { site_code: 'lermao', news_type: type, slug },
+      }),
+    );
+    prisma.news_category.findFirst.mockClear();
+    expect(await service.getClientRoot('dieptra', type)).toEqual({
+      root: null,
+    });
     expect(prisma.news_category.findFirst).not.toHaveBeenCalled();
   });
 });

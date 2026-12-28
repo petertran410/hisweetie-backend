@@ -9,7 +9,7 @@ import { UpdateNewsDto } from './dto/update-news.dto';
 import { ClientNewsSearchDto } from './dto/client-news-search.dto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
-  NEWS_CATEGORY_ROOT_SLUG,
+  ROOT_SLUGS,
   isNewsCategorySite,
   isNewsCategoryType,
 } from '../news-category/news-category.constants';
@@ -199,7 +199,7 @@ export class NewsService {
         id: BigInt(id),
         site_code: siteCode,
         news_type: type,
-        slug: { not: NEWS_CATEGORY_ROOT_SLUG }, // gốc là trang tổng, không chứa bài
+        slug: { notIn: ROOT_SLUGS }, // gốc là trang tổng, không chứa bài
       },
       select: { id: true },
     });
@@ -224,7 +224,7 @@ export class NewsService {
 
     const slug = convertToSlug(title || '');
     // Slug gốc không chiếm URL /cam-nang-pha-che/<slug> nên không che bài viết.
-    if (!slug || slug === NEWS_CATEGORY_ROOT_SLUG) return;
+    if (!slug || ROOT_SLUGS.includes(slug)) return;
 
     const category = await this.prisma.news_category.findFirst({
       where: { site_code: siteCode, news_type: type, slug },
