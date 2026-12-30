@@ -133,6 +133,15 @@ export class NewsController {
     return this.newsService.toggleVisibility(+id, siteCode);
   }
 
+  @Patch('toggle-featured/:id')
+  @ApiOperation({ summary: 'Ghim / bỏ ghim bài nổi bật (mọi loại bài, mỗi site 1 bài)' })
+  toggleFeatured(
+    @Param('id') id: string,
+    @CurrentSiteCode() siteCode?: string,
+  ) {
+    return this.newsService.toggleFeatured(+id, siteCode);
+  }
+
   @Patch(':id')
   @ApiOperation({ summary: 'Update news' })
   @UsePipes(new ValidationPipe({ transform: true }))
