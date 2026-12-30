@@ -319,6 +319,8 @@ model news {
   // Danh mục công thức (chỉ lermao). NULL = chưa thuộc danh mục nào. Xem prisma/manual-sql/2026-12-07-news-category.sql
   news_category_id BigInt?
   news_category    news_category? @relation(fields: [news_category_id], references: [id], onDelete: SetNull)
+  // Bài được ghim nổi bật, loại nào cũng được, mỗi site tối đa 1 bài. Xem prisma/manual-sql/2026-12-30-news-is-featured.sql
+  is_featured      Boolean        @default(false)
 
   @@index([site_code])
   @@index([site_code, type])

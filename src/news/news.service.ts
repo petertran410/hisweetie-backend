@@ -164,6 +164,7 @@ export class NewsService {
       viewCount: news.view ? Number(news.view) : 0,
       type: news.type || 'NEWS',
       is_visible: news.is_visible !== undefined ? news.is_visible : true,
+      is_featured: news.is_featured === true,
       newsCategoryId:
         news.news_category_id != null ? Number(news.news_category_id) : null,
       // Chỉ có khi query include NEWS_CATEGORY_INCLUDE (API client) và danh mục đang hiện.
@@ -323,6 +324,58 @@ export class NewsService {
         `Failed to toggle visibility: ${error.message}`,
       );
     }
+  }
+
+  // Ghim / bỏ ghim bài nổi bật. Loại bài nào cũng ghim được, nhưng cả site chỉ 1 bài:
+  // ghim bài mới thì bỏ ghim bài cũ (bất kể loại) trong cùng transaction.
+  async toggleFeatured(id: number, siteCode: string = 'dieptra') {
+    const news = await this.prisma.news.findUnique({
+      where: { id: BigInt(id) },
+      select: {
+        title: true,
+        site_code: true,
+        is_visible: true,
+        is_featured: true,
+      },
+    });
+
+    if (!news) throw new NotFoundException(`News with ID ${id} not found`);
+
+    if (news.site_code !== siteCode) {
+      throw new BadRequestException(`News belongs to site "${news.site_code}"`);
+    }
+
+    const isFeatured = !news.is_featured;
+
+    // Chỉ chặn khi ghim; bỏ ghim luôn được phép.
+    if (isFeatured && news.is_visible === false) {
+      throw new BadRequestException(
+        'Bài viết đang ẩn, hãy hiển thị bài trước khi ghim',
+      );
+    }
+
+    await this.prisma.$transaction([
+      ...(isFeatured
+        ? [
+            this.prisma.news.updateMany({
+              where: { site_code: siteCode, is_featured: true },
+              data: { is_featured: false },
+            }),
+          ]
+        : []),
+      this.prisma.news.update({
+        where: { id: BigInt(id) },
+        data: { is_featured: isFeatured },
+        select: { id: true },
+      }),
+    ]);
+
+    return {
+      id,
+      title: news.title,
+      is_featured: isFeatured,
+      message: `Bài viết "${news.title}" đã được ${isFeatured ? 'ghim nổi bật' : 'bỏ ghim'}`,
+    };
   }
 
   // Ngày tạo do CMS chọn: bỏ trống -> undefined; sai định dạng hoặc ở tương lai -> 400.
@@ -606,6 +659,7 @@ export class NewsService {
     const news = await this.prisma.news.findMany({
       where,
       take: limit,
+      include: NEWS_CATEGORY_INCLUDE, // client cần slug danh mục để dựng link bài
       orderBy: { created_date: 'desc' },
     });
 
